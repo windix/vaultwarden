@@ -473,6 +473,26 @@ impl Cipher {
         }
     }
 
+    /// Updates only the `updated_at` column in the database, without triggering
+    /// a full save. Used during import to preserve the original revisionDate.
+    pub async fn set_updated_at(&mut self, updated_at: NaiveDateTime, conn: &DbConn) -> EmptyResult {
+        self.updated_at = updated_at;
+        db_run! { conn:
+            sqlite, mysql {
+                diesel::update(ciphers::table.filter(ciphers::uuid.eq(&self.uuid)))
+                    .set(ciphers::updated_at.eq(&self.updated_at))
+                    .execute(conn)
+                    .map_res("Error updating cipher updated_at")
+            }
+            postgresql {
+                diesel::update(ciphers::table.filter(ciphers::uuid.eq(&self.uuid)))
+                    .set(ciphers::updated_at.eq(&self.updated_at))
+                    .execute(conn)
+                    .map_res("Error updating cipher updated_at")
+            }
+        }
+    }
+
     pub async fn delete(&self, conn: &DbConn) -> EmptyResult {
         self.update_users_revision(conn).await;
 
