@@ -296,7 +296,9 @@ pub struct CipherData {
     // loss. It's not an error when no value is provided; this can happen
     // when using older client versions, or if the operation doesn't involve
     // updating an existing cipher.
-    last_known_revision_date: Option<String>,
+    // During import this field carries the original revisionDate from the
+    // export file, which we use to preserve last-modified dates.
+    pub last_known_revision_date: Option<String>,
     archived_date: Option<String>,
 }
 
@@ -631,9 +633,20 @@ async fn post_ciphers_import(data: Json<ImportData>, headers: Headers, conn: DbC
     for (index, mut cipher_data) in data.ciphers.into_iter().enumerate() {
         let folder_id = relations_map.get(&index).map(|i| folders[*i].clone());
         cipher_data.folder_id = folder_id;
+        // The web client sends the cipher's revisionDate as lastKnownRevisionDate.
+        // Extract it before the move so we can restore it after save().
+        let revision_date = cipher_data.last_known_revision_date.clone();
 
         let mut cipher = Cipher::new(cipher_data.r#type, cipher_data.name.clone());
         update_cipher_from_data(&mut cipher, cipher_data, &headers, None, &conn, &nt, UpdateType::None).await?;
+
+        // Preserve the original revisionDate from the export instead of using the import timestamp.
+        if let Some(dt_str) = revision_date {
+            match NaiveDateTime::parse_from_str(&dt_str, "%+") {
+                Ok(dt) => cipher.set_updated_at(dt, &conn).await?,
+                Err(e) => warn!("Ignoring invalid revisionDate '{dt_str}' during import: {e}"),
+            }
+        }
     }
 
     let mut user = headers.user;
